@@ -18,6 +18,7 @@ def save(table, name, index=False):
 
 
 def run():
+    """발표자료와 보고서에 나오는 표와 그림을 모두 만든다"""
     began = time.time()
 
     print("[분석 1/7] 시세와 주간 패널")
@@ -39,8 +40,10 @@ def run():
     print("[분석 4/7] 신호 판정과 모의거래")
     judged = signals.judge(z, inputs, beta, intercept)
     ledger = signals.trade_ledger(judged, tp)
+    # 한 달 보유가 주 결과. 한 달 뒤 매도 가격까지 확인되는 거래만 센다
     month = ledger[(ledger.h == MONTH) & (ledger.status == "관측")]
     strong = month[month.strong]
+    # 신호가 없던 주도 들어 있는 달력이라야 부트스트랩에서 신호가 드문 시기까지 반영된다
     calendar = z.loc[z.date >= TEST, "date"].drop_duplicates().sort_values()
     interval = pd.DataFrame({"강한 신호": block_bootstrap(strong, calendar),
                              "전체 종목 신호": block_bootstrap(month, calendar)})

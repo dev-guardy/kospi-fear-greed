@@ -5,6 +5,7 @@ from .config import TABLES
 
 
 def table(name):
+    """앞 번호로 결과표를 찾아 읽는다"""
     return pd.read_csv(next(TABLES.glob(f"{name}_*.csv")))
 
 
@@ -13,6 +14,7 @@ def expected():
     scope = table("01").set_index("단계")
     docs = table("02").set_index("kind")
     pair = table("07").set_index(["pair", "period"]).spearman
+    # csv에서 읽으면 종목코드 앞의 0이 빠진다: 4430 송원산업, 16610 DB금융투자
     case = table("19").set_index("code")
     beta = table("08").set_index("feature").beta
     ret = table("20").set_index("code")
@@ -68,6 +70,7 @@ def expected():
 
 def run():
     t = expected()
+    # 발표자료에 적은 소수 자리까지 반올림해서 비교한다
     t["일치"] = [abs(a - round(float(b), int(d))) < 10 ** -d / 2 for a, b, d in zip(t["발표자료"], t["재계산"], t["자리"])]
     t["재계산"] = [round(float(b), int(d)) for b, d in zip(t["재계산"], t["자리"])]
     t = t.sort_values("발표자료 쪽", kind="stable").drop(columns="자리")

@@ -14,6 +14,7 @@ def sample_codes():
 
 
 def to_long(frame, name, dates):
+    """날짜 x 종목 표에서 dates만 골라 한 열로 편다"""
     frame = frame.reindex(dates).rename_axis(index="date", columns="code")
     return frame.stack(future_stack=True).rename(name)
 
@@ -31,13 +32,15 @@ def investor_flow(px):
     codes = [c for c in sample_codes() if c in px.close and c in wide["volume"]]
     part = {k: getattr(px, k)[codes] for k in ("open", "high", "low", "close", "volume", "changes")}
     ok = normal_bar(part["open"], part["high"], part["low"], part["close"], part["volume"])
+    # prices.price_features와 같은 기준으로 가격이 끊긴 날을 찾는다
     cut = ((part["close"] - part["changes"] - part["close"].shift()).abs() > 0.51) | (
         part["close"].pct_change(fill_method=None).abs() > 0.305)
     use = ok & ~cut & (wide["volume"][codes] > 0)
     x = {k: v[codes].where(use) for k, v in wide.items()}
-    observed = use.groupby(span).all()
+    observed = use.groupby(span).all()   # 하루라도 빠진 주의 합계는 쓰지 않는다
     week = {k: v.groupby(span).sum().where(observed) for k, v in x.items()}
     month = {k: v.rolling(20, min_periods=20).sum() for k, v in x.items()}
+    # 외국인 순매수 - 개인 순매수는 거래량의 두 배까지 벌어질 수 있어 2로 나눈다
     out = pd.concat([
         to_long(week["foreign"] / week["volume"], "foreign_week", weeks),
         to_long(week["retail"] / week["volume"], "retail_week", weeks),
@@ -71,6 +74,7 @@ def target_changes(panel):
     before = r.groupby(["code", "broker"])[["price", "date"]].shift()
     r["rev"] = r.price / before.price - 1
     r["before_date"] = before.date
+    # 절반 아래로 내리거나 두 배 넘게 올린 값, 1년이 지난 리포트와의 비교는 뺀다
     r = r[r.rev.between(-0.5, 1) & (r.date - r.before_date).dt.days.between(1, 365)].copy()
 
     # 두 리포트 사이에 액면분할 같은 가격 단절이 있으면 조정률을 쓰지 않는다
@@ -87,6 +91,7 @@ def target_changes(panel):
         x = r[r.code == code]
         for day in g.date:
             rev = x.rev[(x.date >= day - pd.Timedelta(days=29)) & (x.date <= day)]
+            # 건수에 1을 더해 나눈다. 리포트가 한 건이면 최대 50점까지만 준다
             down = 100 * (-rev).clip(0, 0.1).sum() / (0.1 * (len(rev) + 1))
             up = 100 * rev.clip(0, 0.1).sum() / (0.1 * (len(rev) + 1))
             rows.append((code, day, len(rev), down, up))
@@ -98,6 +103,7 @@ def search_attention(px):
     s = pd.read_parquet(RAW / "search_index.parquet")
     weeks = weekly_calendar(px.index.index)
     s = s[s.date <= weeks[-1]].copy()
+    # 마감일 뒤인 주말 검색은 다음 주에 넣는다
     s["date"] = weeks[weeks.searchsorted(s.date)]
     week = s.groupby(KEY).search_index.agg(["mean", "count"])
     week = week["mean"].where(week["count"] >= 4).unstack("code").reindex(weeks)
@@ -125,6 +131,7 @@ def market_statistics(dates):
     out = pd.DataFrame({"date": dates})
     for name, s in daily.items():
         s = s.dropna().sort_index()
+        # 하루 전 값과 31일 전 값. 쉬는 날이면 그 전에 마지막으로 나온 값을 쓴다
         for lag in (1, 31):
             out[f"{name}{lag}"] = s.reindex(dates - pd.Timedelta(days=lag), method="ffill").to_numpy()
     out["spread_ch"] = out.spread1 - out.spread31
@@ -149,11 +156,12 @@ def build(px=None):
         panel = panel.merge(part, on=KEY, how="left", validate="1:1")
     panel = panel.merge(operating_margin(panel), on=KEY, how="left", validate="1:1")
     panel = panel.merge(market_statistics(panel.date), on="date", how="left", validate="m:1")
+    # 당주와 20일 수급이 모두 없을 때만 네이버 수정주가로 만든 보조값(flow)을 쓴다
     panel["flow_pressure"] = panel[["imbalance_week", "imbalance_20d"]].mean(axis=1).fillna(panel.flow)
 
     docs, label_table = load_documents()
     for kind, prefix in (("토론", "board"), ("뉴스", "news"), ("리포트", "report")):
-        used = docs[(docs.kind == kind) & ~docs.held]
+        used = docs[(docs.kind == kind) & ~docs.held]   # 점검용으로 떼어 둔 문서는 지수에서 제외
         panel = pd.concat([panel, window_sums(panel, used, prefix)], axis=1)
     print(f"  문서: {docs.code.nunique():,}종목 {len(docs):,}건 (지수 산출 {int((~docs.held).sum()):,}건)")
 

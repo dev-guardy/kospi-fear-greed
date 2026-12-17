@@ -34,12 +34,14 @@ def make_inputs(z, px):
     row, col = px.index.index.get_indexer(x.date), px.close.columns.get_indexer(x.code)
     for name, frame in momentum_features(px).items():
         x[name] = frame.to_numpy(float)[row, col]
+    # 공시한 지 450일이 넘은 이익률은 쓰지 않는다
     age = (x.date - x.received).dt.days
     x["margin_recent"] = x.operating_margin.where(age.between(0, 450))
     base = list(INPUTS)[:8]
     by_week = x.groupby("date")[base]
+    # 값 대신 그 주 안에서의 순위를 쓴다. 극단값의 영향이 줄고 단위가 다른 변수끼리 계수를 비교할 수 있다
     rank = (2 * (by_week.rank() - 0.5) / by_week.transform("count") - 1).fillna(0)
-    pullback = (-rank.month_return).clip(lower=0)
+    pullback = (-rank.month_return).clip(lower=0)   # 최근 한 달 순위가 낮을수록 1에 가깝고, 중간 이상이면 0
     rank["margin_pullback"] = rank.margin_recent * pullback
     rank["trend_pullback"] = rank.trend * pullback
     return pd.concat([x[[*KEY, "name"]], rank], axis=1).reset_index(drop=True)
@@ -48,9 +50,12 @@ def make_inputs(z, px):
 def ridge(data, penalty):
     """주마다 같은 비중을 주는 가중 릿지 회귀의 정규방정식 풀이"""
     X = data[list(INPUTS)].to_numpy(float)
+    # 시장 전체가 오르내린 몫을 빼고 같은 주 종목끼리의 차이를 맞힌다
     y = (data.ret - data.groupby("date").ret.transform("mean")).to_numpy()
+    # 종목 수가 많은 주에 끌려가지 않도록 주마다 비중의 합을 같게 한다
     w = 1 / data.groupby("date").code.transform("size").to_numpy(float)
     w /= w.sum()
+    # 절편에는 벌점을 주지 않으려고 입력에서 가중평균을 빼고 푼다
     center = np.einsum("i,ij->j", w, X)
     Xc = X - center
     A = np.einsum("i,ij,ik->jk", w, Xc, Xc) + penalty * np.eye(X.shape[1])
@@ -72,13 +77,15 @@ def weekly_rank_ic(data, pred):
 
 
 def fit(inputs, tp):
+    """2021년을 두 구간으로 나눠 벌점 크기를 고르고, 그 값으로 기준기간 전체를 다시 학습한다"""
     early = inputs[inputs.date < TEST]
     label = forward_returns(early[[*KEY, "name"]], tp, [MONTH], last_day=TEST)
     train = early.merge(label[[*KEY, "ret", "sell_date"]], on=KEY).dropna(subset=["ret"])
-    assert train.sell_date.max() < TEST
+    assert train.sell_date.max() < TEST   # 2022년 가격이 학습에 섞이면 여기서 멈춘다
 
     rows = []
     for start, stop in FOLDS:
+        # 신호일이 아니라 매도일로 자른다. 신호일로 자르면 한 달 뒤 수익률이 검증 구간과 겹친다
         past = train[train.sell_date < start]
         val = train[(train.date >= start) & (train.sell_date < stop)]
         for penalty in PENALTIES:

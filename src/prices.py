@@ -59,9 +59,11 @@ def wilder_rsi(close, n=14):
         seen = np.isfinite(d)
         gain = np.where(seen, np.maximum(d, 0), 0)
         loss = np.where(seen, np.maximum(-d, 0), 0)
+        # 처음 14개는 단순평균으로 쌓고, 그 뒤에는 직전 평균 13 : 오늘 값 1로 섞는다
         warm = count < n
         up = np.where(warm, up + gain / n, ((n - 1) * up + gain) / n)
         down = np.where(warm, down + loss / n, ((n - 1) * down + loss) / n)
+        # 가격이 끊긴 날에는 그동안 모은 평균과 개수를 버린다
         count = np.where(seen, np.minimum(count + 1, n), 0)
         up, down = np.where(seen, up, 0), np.where(seen, down, 0)
         total = up + down
@@ -78,6 +80,7 @@ def price_features(px):
 
     ok = normal_bar(px.open, px.high, px.low, px.close, px.volume)
     # 기준가(종가-전일대비)가 전일 종가와 다르거나 하루 30.5%를 넘게 움직이면 가격이 끊긴 것으로 본다
+    # (가격제한폭은 30%이고, 기준가는 반올림을 감안해 0.5원 차이까지 같은 값으로 본다)
     gap = (px.close - px.changes - px.close.shift()).abs() > 0.51
     jump = px.close.pct_change(fill_method=None).abs() > 0.305
     bad = ~ok | gap | jump
@@ -111,6 +114,7 @@ def price_features(px):
     breaks = bad.cumsum().reindex(first)
     low = weekly_close.rolling(52, min_periods=26).min()
     high = weekly_close.rolling(52, min_periods=26).max()
+    # 그 사이에 가격이 끊긴 적이 있으면 뺀다. 아직 52주가 안 쌓인 때에는 최근 26주만 확인한다
     same = breaks.eq(breaks.shift(25)) & (breaks.eq(breaks.shift(51)) | breaks.shift(51).isna())
     range52 = ((weekly_close - low) / (high - low).replace(0, np.nan)).where(same)
 
@@ -136,6 +140,7 @@ def momentum_features(px):
     close = px.close.where(px.volume > 0)
     prev = close.ffill().shift()
     cut = ((close - px.changes - prev).abs() > 0.51) | ((close / prev - 1).abs() > 0.305)
+    # 가격이 끊길 때마다 번호가 하나씩 커진다. 두 날의 번호가 같을 때만 수익률을 계산한다
     block = cut.cumsum()
     ret = close.pct_change(fill_method=None).where(block.eq(block.shift()))
     return {

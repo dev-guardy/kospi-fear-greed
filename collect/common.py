@@ -19,6 +19,7 @@ local = threading.local()
 
 
 def session():
+    """스레드마다 연결 하나를 만들어 계속 쓴다"""
     if not hasattr(local, "session"):
         local.session = requests.Session()
         local.session.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://stock.naver.com/"})
@@ -51,6 +52,7 @@ def get(url, params=None, tries=5):
             if r.status_code == 429:
                 refused += 1
                 blocked[host] = refused >= 2
+                # 사이트가 알려 준 대기 시간을 따르고(최대 2분), 없으면 30초를 쉰다
                 rest = r.headers.get("Retry-After", "")
                 with turn_lock:
                     next_turn[host] = time.monotonic() + (min(int(rest), 120) if rest.isdigit() else 30)
@@ -59,7 +61,7 @@ def get(url, params=None, tries=5):
         except requests.RequestException:
             if i == tries - 1:
                 raise
-            time.sleep(1.5 * 2 ** i)
+            time.sleep(1.5 * 2 ** i)   # 1.5초, 3초, 6초, 12초
 
 
 def in_parallel(work, items, label, workers=4):

@@ -26,7 +26,7 @@ def label_to_score(docs):
     base = docs[(docs.date < TEST) & ~docs.held & docs.label.notna() & docs.llm_positive.notna()]
     rows = []
     for kind, g in base.groupby("kind"):
-        if kind == "리포트":
+        if kind == "리포트":   # 건수가 적어 아래에서 뉴스 환산표를 빌려 계산
             continue
         prior = g[score].mean()
         for label, x in g.groupby("label"):
@@ -44,6 +44,7 @@ def load_documents():
     docs["held"] = docs.id.map(is_holdout)
     table = label_to_score(docs)
     mapped = docs[["kind", "label"]].merge(table[TONES].reset_index(), on=["kind", "label"], how="left")
+    # 직접 매긴 점수가 있으면 그대로 쓰고, 범주만 있는 문서에는 환산표의 점수를 넣는다
     direct = docs.llm_positive.notna()
     docs["method"] = np.where(direct, "직접 점수", "범주 환산")
     for t in TONES:
@@ -68,9 +69,11 @@ def window_sums(panel, docs, prefix):
         g = g.sort_values("released")
         day = g.released.to_numpy("datetime64[D]")
         ready = g.date.to_numpy("datetime64[D]")
+        # 작성일이 바뀌는 자리. 글이 며칠에 걸쳐 나왔는지 셀 때 쓴다
         first_of_day = np.flatnonzero(np.r_[True, day[1:] != day[:-1]])
         score = g[TONES].to_numpy() / 100
         for j, h in enumerate((7, 30)):
+            # 행이 기준 주, 열이 문서인 표. 기간 안에 있으면 True
             use = (day <= now) & (ready <= now) & (day > now - np.timedelta64(h, "D"))
             out[rows, j * 5] = use.sum(axis=1)
             out[rows, j * 5 + 1] = np.logical_or.reduceat(use, first_of_day, axis=1).sum(axis=1)

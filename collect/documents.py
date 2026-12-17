@@ -17,6 +17,7 @@ from .common import Blocked, get, in_parallel, keep_part, monthly, plain, ready,
 
 NAVER = "https://stock.naver.com/api"
 SITEMAP = "https://www.hankyung.com/sitemap/{:%Y/%m/%d}"
+# 차례로 광고 글, 연락처, 증권 기사에 나오는 단어, 기업명 뒤에 붙는 조사
 AD = r"리딩방|오픈채팅|오픈카톡|무료.?체험.{0,6}(?:방|종목)|수익.{0,5}보장|카톡.{0,4}문의|프로필.{0,4}링크"
 CONTACT = r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|01[016789][- ]?\d{3,4}[- ]?\d{4}"
 MONEY = re.compile(r"투자|주[가식주]|주당|증[시권자]|시총|공시|종목|코스닥|상장|매[수도출]|영업|실적|대표이사|공급계약|배당|"
@@ -57,6 +58,7 @@ def clean(text):
 
 # 1. 한국경제 사이트맵의 기사 제목 ----------------------------------------------------------------
 def news_titles(day):
+    """하루치 사이트맵에서 기사 번호와 제목을 뽑는다"""
     page = get(SITEMAP.format(day)).content.decode()
     links = re.findall(r'<h1\b[^>]*class="news_tit"[^>]*>\s*<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
     rows = {}
@@ -67,6 +69,7 @@ def news_titles(day):
 
 
 def squeeze(text):
+    """띄어쓰기, 전각·반각, 대소문자 차이를 없앤다"""
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).upper()
 
 
@@ -115,6 +118,7 @@ def company_names(weeks, start, end):
 
 
 def collect_news(start, end, weeks):
+    """기사 제목을 받아 그 주의 기업명과 맞춰 보고 종목코드를 붙인다"""
     parts = [keep_part("기사제목", a, b, lambda: pd.concat(in_parallel(news_titles, pd.date_range(a, b), "사이트맵")))
              for a, b in monthly(start, end)]
     titles = pd.concat(parts, ignore_index=True)
@@ -123,8 +127,10 @@ def collect_news(start, end, weeks):
     finder = CompanyFinder(names.name.unique())
     titles["name"] = [sorted(finder.find(t)) for t in titles.text]
     titles["date"] = week_end(titles.released, weeks)
+    # 제목 하나에 기업이 둘 나오면 두 행으로 나눈다
     linked = titles.explode("name").dropna(subset=["name", "date"]).merge(names, on=["date", "name"])
     linked["norm"] = linked.text.map(squeeze)
+    # 같은 제목이 한 주에 여러 번 올라오면 먼저 나온 것만 남긴다
     linked = linked.sort_values(["released", "id"]).drop_duplicates(["code", "date", "norm"]).drop_duplicates(["code", "id"])
     print(f"  뉴스: 제목 {len(titles):,}건, 기업이 연결된 기사 {linked.id.nunique():,}건, 기사·종목 {len(linked):,}쌍")
     return linked[["code", "date", "id", "released", "text"]].assign(kind="뉴스")
@@ -160,12 +166,14 @@ def read_posts(code, start, end, offset, limit):
             if start <= written <= end and p["postType"] == "normal":
                 text = clean(plain(p.get("title")) + " " + plain(p.get("contentSwReplaced")))
                 posts[str(p["id"])] = (written.normalize(), text)
+        # 다음 쪽이 없거나 찾는 기간보다 오래된 글이 나오면 멈춘다
         following = page.get("lastOffset")
         if not page["posts"] or pd.Timestamp(page["posts"][-1]["writtenAt"]) < start or not following \
                 or int(following) == offset:
             break
         offset = int(following)
     d = pd.DataFrame([(code, i, *v) for i, v in posts.items()], columns=["code", "id", "released", "text"])
+    # 기호를 뺀 글자로 비교해야 점이나 느낌표만 다른 도배 글이 걸러진다
     norm = d.text.str.replace(r"[^가-힣A-Za-z0-9ㄱ-ㅎㅏ-ㅣ]", "", regex=True).str.lower()
     return d[(norm.str.len() >= 4) & ~norm.duplicated() & ~d.text.str.contains(AD)].copy()
 
@@ -213,7 +221,7 @@ def collect_board(start, end, weeks):
         parts = [weekly_posts(c, last, offset) for c in plan.code[plan.date == last]]
         if last >= pd.Timestamp("2024-01-01"):
             for day in sorted({week["first"], last}):
-                close = day + pd.Timedelta("15:30:00")
+                close = day + pd.Timedelta("15:30:00")   # 정규장 마감
                 offset = offset_after(close)
                 parts += [large_posts(c, close, offset) for c in LARGE3]
         return pd.concat([p for p in parts if len(p)])[["code", "id", "released", "text"]].assign(date=last)
@@ -233,6 +241,7 @@ def collect_board(start, end, weeks):
 
 # 3. 증권사 리포트 ---------------------------------------------------------------------------------
 def report_list(month):
+    """한 달 동안 나온 기업 리포트의 제목, 요약, 목표주가"""
     rows, index = [], 0
     while True:
         page = get(NAVER + "/stockSecurity/researches/v2/company",

@@ -33,6 +33,7 @@ def save(fig, name):
 
 
 def correlation_heatmap(corr):
+    """기준기간 투자심리 변수의 순위상관"""
     cmap = LinearSegmentedColormap.from_list("d", [FEAR, "#F3F3F0", JOY])
     fig, ax = plt.subplots(figsize=(6.4, 5))
     im = ax.imshow(corr, cmap=cmap, vmin=-1, vmax=1)
@@ -49,6 +50,7 @@ def correlation_heatmap(corr):
 
 
 def correlation_periods(pairs):
+    """기준기간과 검증기간의 상관이 얼마나 달라졌는지"""
     t = pairs.pivot(index="pair", columns="period", values="spearman").loc[[p[0] for p in PAIRS]]
     y = np.arange(len(t))
     fig, ax = plt.subplots(figsize=(7, 3.6))
@@ -64,6 +66,7 @@ def correlation_periods(pairs):
 
 
 def vix_scatter(weekly):
+    """VIX가 오른 주에 20일선 위 종목이 줄어드는지"""
     fig, ax = plt.subplots(figsize=(7, 4))
     for period, color, marker in (("2020-2021", JOY, "^"), ("2022-2025", FEAR, "o")):
         g = weekly[weekly.period == period]
@@ -115,6 +118,7 @@ def case_path(case, tp):
         i = tp.dates.get_loc(r.buy_date)
         j = tp.dates.get_loc(r.sell_date)
         close = tp.close[i:j + 1, tp.codes.get_loc(r.code)]
+        # 매수 시점을 0으로 두고, 그날 종가에 팔았다면 얼마인지를 날마다 잇는다
         path = np.r_[0, 100 * ((1 - FEE) / (1 + FEE) * close / r.buy_open - 1)]
         ax.plot(path, color=COLOR[side], lw=2)
         ax.annotate(f"{r.name} {path[-1]:+.2f}%", (len(path) - 1, path[-1]), xytext=(6, 0),
@@ -131,6 +135,7 @@ def case_path(case, tp):
 
 
 def return_distribution(trades):
+    """강한 신호 거래 하나하나의 한 달 수익률"""
     fig, ax = plt.subplots(figsize=(7.4, 3.6))
     for i, side in enumerate(SIDES):
         g = trades[trades.group == side].ret.sort_values()
@@ -151,6 +156,7 @@ def return_distribution(trades):
 
 
 def high_low_heatmap(high_low):
+    """대형 3사의 해마다 고점 환희 점수에서 저점 환희 점수를 뺀 값"""
     t = high_low.pivot(index=["code", "year"], columns="side", values="score_j")
     t = (t["고점"] - t["저점"]).unstack().loc[list(LARGE3)]
     cmap = LinearSegmentedColormap.from_list("s", ["#EAF4F3", FEAR])
@@ -168,6 +174,7 @@ def high_low_heatmap(high_low):
 
 
 def bootstrap_interval(ci):
+    """공포 매수와 환희 매수의 차이와 95% 구간"""
     fig, axes = plt.subplots(1, 2, figsize=(8, 1.9))
     for ax, key, title in zip(axes, ("ret", "win"), ("평균 순수익률 차이 (%p)", "이익 거래 비율 차이 (%p)")):
         gap, lo, hi = ci[f"gap_{key}"], ci[f"lo_{key}"], ci[f"hi_{key}"]
@@ -181,6 +188,7 @@ def bootstrap_interval(ci):
 
 
 def horizons(table):
+    """보유기간을 1주, 1개월, 2개월로 바꿨을 때"""
     labels = {5: "1주", 21: "1개월", 42: "2개월"}
     fig, axes = plt.subplots(1, 2, figsize=(9, 3), sharey=True)
     for ax, col, title in zip(axes, ("mean", "win_rate"), ("평균 순수익률 (%)", "이익 거래 비율 (%)")):
@@ -269,6 +277,7 @@ def signal_timeline(strong, index):
     ax.plot(close, color="#444444", lw=1.2)
     for side, shift in zip(SIDES, (-1, 1)):
         n = strong[strong.group == side].groupby("date").size()
+        # 공포는 지수 선 아래, 환희는 위에 찍고 점 크기로 그 주의 신호 건수를 나타낸다
         ax.scatter(n.index, close.reindex(n.index) * (1 + 0.035 * shift), s=22 + 18 * n, color=COLOR[side],
                    marker=MARK[side], alpha=0.8, edgecolor="white", lw=0.6, zorder=3, label=f"{side} 신호")
     ax.set_ylabel("코스피 종가")

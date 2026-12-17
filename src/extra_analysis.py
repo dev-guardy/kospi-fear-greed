@@ -60,12 +60,14 @@ def high_low_scores(z, px):
             rows.append((code, name, year, "고점", high.idxmax(), high.max()))
     ev = pd.DataFrame(rows, columns=["code", "name", "year", "side", "day", "day_price"]).sort_values("day")
     score = z.loc[z.measured, ["code", "date", "score_j"]].sort_values("date")
+    # 그날 이후의 점수를 쓰지 않으려고 뒤로만 찾고, 7일 안에 없으면 비워 둔다
     return pd.merge_asof(ev, score, left_on="day", right_on="date", by="code",
                          tolerance=pd.Timedelta(days=7)).sort_values(["code", "year", "side"])
 
 
 def same_week_regression(trades):
     """공포와 환희 신호가 함께 나온 주만 골라 주차 더미를 넣은 OLS"""
+    # 같은 주에 산 종목끼리 비교하면 그 주 시장의 등락이 양쪽에 똑같이 들어가 상쇄된다
     both = trades.groupby("date").group.nunique()
     g = trades[trades.date.isin(both.index[both == 2])].reset_index(drop=True)
     X = pd.concat([(g.group == "공포").astype(float).rename("공포"),
@@ -85,15 +87,17 @@ def classifier_comparison(z, tp):
     y = forward_returns(x[KEY], tp, [MONTH])
     x = x.merge(y[[*KEY, "sell_date", "ret", "kospi"]], on=KEY).dropna(subset=["ret"])
     x["target"] = x.ret > x.kospi
+    # 2021년 안에 매도까지 끝난 행만 학습에 쓴다
     train, test = x[x.sell_date < TEST], x[x.date >= TEST]
     rows = []
     for features, cols in (("가격·거래·시장", base), ("문서 의견 추가", base + opinion)):
         for name in ("로지스틱 회귀", "랜덤포레스트"):
+            # 결측은 중앙값으로 채우고, 원래 비어 있었다는 표시도 변수로 넣는다
             fill = SimpleImputer(strategy="median", add_indicator=True)
             if name == "로지스틱 회귀":
                 model = make_pipeline(fill, StandardScaler(), LogisticRegression(solver="liblinear", random_state=112))
                 model.fit(train[cols], train.target)
-                last = model[-1]
+                last = model[-1]   # 학습된 계수로 확률을 직접 계산한다
                 prob = expit(np.einsum("ij,j->i", model[:-1].transform(test[cols]), last.coef_[0]) + last.intercept_[0])
             else:
                 model = make_pipeline(fill, RandomForestClassifier(

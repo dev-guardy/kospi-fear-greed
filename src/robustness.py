@@ -24,6 +24,7 @@ def market_condition(month, index):
     rows = []
     for days, cuts in ((63, (0, -2.5, -5, -7.5, -10, -12.5)), (42, (-10,)), (126, (-10,)), (252, (-10,))):
         down = (100 * (index.close / index.close.rolling(days, min_periods=20).max() - 1)).reindex(month.date).to_numpy()
+        # 기준 0%는 조건을 걸지 않은 것과 같다
         for cut in cuts:
             rows.append({"high_days": days, "drawdown": cut, **compare(month[down <= cut])})
     return pd.DataFrame(rows)
@@ -51,6 +52,7 @@ def relative_returns(month, z, tp, calendar):
     rows = []
     for name, part in (("강한 신호", t[t.strong]), ("전체 종목 신호", t)):
         for value in ("ret", "over_kospi", "over_peer"):
+            # block_bootstrap이 ret 열을 읽으므로 비교할 값을 그 자리에 넣는다
             ci = block_bootstrap(part.assign(ret=part[value]), calendar)
             rows.append({"sample": name, "value": value, **compare(part, value), **ci[["lo_ret", "hi_ret"]]})
     strong = t[t.strong].groupby("group")[["ret", "kospi", "peer"]].mean().reset_index()
@@ -74,6 +76,7 @@ def market_timing(z, index):
 def other_settings(judged, strong, tp):
     """점수 기준, 거래비용, 극단 거래 제외"""
     rows = []
+    # 점수 기준만 바꾸고 나머지 조건은 signals.judge와 같게 둔다
     agree = (judged.votes >= 3) & (judged.voice * judged.raw > 0) & (judged.behavior * judged.raw > 0)
     agree &= judged[["board_30_n", "news_30_n", "report_30_n"]].sum(axis=1) >= 2
     for cut in (75, 77.5, 80, 82.5, 85):
@@ -94,6 +97,7 @@ def other_settings(judged, strong, tp):
 
 
 def signal_weeks(strong):
+    """강한 신호가 나온 주와 그 주의 건수"""
     return strong.groupby(["date", "group"]).size().unstack(fill_value=0).reset_index()
 
 
@@ -101,6 +105,7 @@ def high_low_parts(high_low, z):
     """고점과 저점의 차이가 가격 성분 때문인지 보려고 성분별로도 비교"""
     cols = ["voice", "behavior", "price", "market"]
     t = high_low.merge(z[[*KEY, *cols]], on=KEY, how="left")
+    # 의견 중심 가중치 40:25:25:10에서 가격 25를 빼고 나머지로 다시 나눈다
     t["가격 제외 가중합"] = (0.40 * t.voice + 0.25 * t.behavior + 0.10 * t.market) / 0.75
     rows = []
     for c, name in [("score_j", "환희 점수"), ("가격 제외 가중합", "가격 제외 가중합"), ("voice", "투자 의견"),
@@ -119,6 +124,7 @@ def label_quality(docs, table):
     d["converted"] = d.positive_table - d.negative_table
     rows = []
     for kind, g in [*d.groupby("kind"), ("전체", d)]:
+        # 긍정과 부정의 차이가 20점이 안 되면 중립으로 본다
         same = np.sign(g.direct.where(g.direct.abs() >= 20, 0)) == np.sign(g.converted.where(g.converted.abs() >= 20, 0))
         rows.append((kind, len(g), g.direct.corr(g.converted), g.direct.corr(g.converted, method="spearman"),
                      (g.direct - g.converted).abs().mean(), 100 * same.mean()))

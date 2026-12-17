@@ -38,6 +38,7 @@ ROWS = {"kospi_index.csv": 1719, "cboe_vix.csv": 1599, "ecb_fx.csv": 1602, "bok_
 
 # 1. 시세 --------------------------------------------------------------------------------------
 def marcap_file(year):
+    """포크를 차례로 돌며 해시가 맞는 파일을 찾는다"""
     for owner in MARCAP_FORKS:
         try:
             body = get(MARCAP.format(owner, year), tries=2).content
@@ -59,6 +60,7 @@ def daily_prices(year):
 def naver_daily(symbol, start, end):
     """네이버 일봉. 종목은 액면분할 등이 반영된 수정주가, KOSPI는 지수"""
     r = get(SISE, {"symbol": symbol, "requestType": 1, "startTime": start, "endTime": end, "timeframe": "day"})
+    # 응답이 작은따옴표를 쓴 목록이라 json으로는 읽히지 않는다
     rows = ast.literal_eval(r.content.decode().strip())
     d = pd.DataFrame([v[:6] for v in rows[1:]], columns=["date", "open", "high", "low", "close", "volume"])
     d["date"] = pd.to_datetime(d.date)
@@ -125,6 +127,7 @@ def margin_deposit(start="2019-01", end="2025-12"):
 
 
 def exchange_rate():
+    """유럽중앙은행의 1유로당 달러와 원. 원/달러 환율은 두 값을 나눠 구한다"""
     with zipfile.ZipFile(io.BytesIO(get(ECB).content)) as z:
         d = pd.read_csv(z.open(z.namelist()[0]), usecols=["Date", "USD", "KRW"], parse_dates=["Date"])
     d = d.rename(columns={"Date": "date"}).dropna().sort_values("date")
@@ -132,6 +135,7 @@ def exchange_rate():
 
 
 def vix():
+    """시카고옵션거래소 VIX 종가"""
     d = pd.read_csv(io.BytesIO(get(VIX).content), parse_dates=["DATE"])
     d = d[["DATE", "CLOSE"]].rename(columns={"DATE": "date", "CLOSE": "vix"})
     return d[d.date.between("2019-10-01", "2025-12-31")]
@@ -139,6 +143,7 @@ def vix():
 
 # 4. 인증키가 필요한 자료 --------------------------------------------------------------------------
 def dart(endpoint, **params):
+    """OpenDART 요청. 오류가 나도 HTTP 상태는 정상이라 본문의 status를 확인한다"""
     body = get(DART + endpoint, {"crtfc_key": os.environ["DART_API_KEY"], **params}).json()
     if body["status"] not in ("000", "013"):        # 013: 조회된 자료 없음
         raise RuntimeError("OpenDART: " + body["message"])
@@ -188,6 +193,7 @@ def financials(corp_codes):
     amount = d.thstrm_amount.where(~running, d.thstrm_add_amount).astype("string").str.replace(",", "")
     d["value"] = pd.to_numeric(amount, errors="coerce")
     g = d.groupby(["stock_code", "rcept_no", "period", "fs_div", "account_nm"]).value.agg(["first", "nunique"])
+    # 한 보고서에 같은 계정이 서로 다른 금액으로 두 번 나오면 쓰지 않는다
     d = g["first"].where(g["nunique"] == 1).unstack().rename(columns=names).reset_index()
     d = d.rename(columns={"stock_code": "code"})
     d["received"] = pd.to_datetime(d.rcept_no.str[:8])

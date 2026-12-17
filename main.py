@@ -19,10 +19,12 @@ from dotenv import load_dotenv
 from src.config import RAW, ROOT, TABLES
 
 STEPS = ["collect", "read", "analyze", "check"]
+# week는 송원산업과 DB금융투자 사례(2024-09-13)가 들어 있는 주
 DOCS = {"none": (), "week": ("2024-09-07", "2024-09-13"), "all": ("2020-01-01", "2025-12-31")}
 
 
 def need_keys(names):
+    """한참 수집한 뒤에 멈추지 않도록 필요한 키가 있는지 먼저 본다"""
     missing = [n for n in names if not os.environ.get(n)]
     if missing:
         raise SystemExit(f".env에 {', '.join(missing)} 값을 넣어야 합니다. README의 'API 키' 절을 참고해 주세요.")
@@ -51,7 +53,7 @@ def main():
     if set(steps) - set(STEPS):
         parser.error(f"단계는 {', '.join(STEPS)} 중에서 골라 주세요")
 
-    load_dotenv(ROOT / ".env")
+    load_dotenv(ROOT / ".env")   # .env가 없어도 그대로 진행된다
     began = time.time()
     if "collect" in steps:
         from collect import documents, market
@@ -61,6 +63,7 @@ def main():
         documents.collect(*args.docs)
     if "read" in steps:
         from collect import llm_scoring
+        # --new나 --retest를 줄 때만 API를 부른다. 기본 실행은 저장된 판독 결과를 쓴다
         if args.new or args.retest:
             need_keys(["OPENROUTER_API_KEY"])
         llm_scoring.run(new=args.new)

@@ -49,6 +49,7 @@ LABELS = {"토론": set("FDNMUJX"), "뉴스": {"good", "bad", "neutral", "mixed"
 
 def call(prompt, items):
     """모델에 한 번 묻고 items 목록을 돌려준다"""
+    # 같은 글에는 되도록 같은 답이 나오도록 temperature를 0으로 둔다
     body = {"model": os.environ.get("OPENROUTER_MODEL") or "deepseek/deepseek-v4-flash", "temperature": 0,
             "max_tokens": 3500, "reasoning": {"enabled": False}, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": prompt},
@@ -68,6 +69,7 @@ def read_scores(rows):
     good = {}
     for i, valid, neg, neu, pos, quote in call(SCORE_PROMPT, [[i, r.kind, r.company, r.text] for i, r in enumerate(rows)]):
         s = [neg, neu, pos]
+        # 판독했으면 합이 100, 보류했으면 세 점수가 모두 0이어야 한다
         if (valid in (0, 1) and all(isinstance(v, int) and 0 <= v <= 100 for v in s) and sum(s) == 100 * valid
                 and isinstance(quote, str) and quote.strip() and quote in rows[i].text):
             good[rows[i].Index] = dict(zip(["valid", *SCORES, "quote"], [valid, *s, quote]))
@@ -98,7 +100,7 @@ def read_all(docs, reader, sizes, name):
             try:
                 return reader(rows)
             except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-                return {}
+                return {}   # 답의 형식이 틀린 묶음은 더 작게 나눠 다시 묻는다
 
         for part in in_parallel(one, batches, name, workers=6):
             done.update(part)
@@ -111,6 +113,7 @@ def picked_for_score(ids):
 
 
 def company_of(docs):
+    """종목코드에 가장 최근 기업명을 붙인다"""
     names = pd.concat(pd.read_parquet(p, columns=["code", "name"]).drop_duplicates("code", keep="last")
                       for p in sorted((RAW / "kospi_daily").glob("*.parquet")))
     return docs.code.map(names.drop_duplicates("code", keep="last").set_index("code").name)
@@ -137,6 +140,7 @@ def retest(n=96):
     d = d.join(again, rsuffix="_again").dropna(subset=["valid"])
     d["first"] = d.llm_positive - d.llm_negative
     d["second"] = d.llm_positive_again - d.llm_negative_again
+    # 긍정과 부정의 차이가 20점이 안 되면 중립으로 보고 방향을 비교한다
     side = d[["first", "second"]].apply(lambda s: np.sign(s.where(s.abs() >= 20, 0)))
     d["same"] = side["first"] == side["second"]
     d["opposite"] = side["first"] * side["second"] < 0
